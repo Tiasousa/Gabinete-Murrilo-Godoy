@@ -275,6 +275,23 @@
   .modal-fundo{position:fixed;inset:0;background:rgba(3,7,14,.72);display:flex;align-items:center;justify-content:center;z-index:2000;padding:20px;}
   .modal{background:var(--superficie);border:1px solid var(--borda);border-radius:var(--raio-l);padding:26px;width:100%;max-width:560px;max-height:88vh;overflow-y:auto;}
   .modal h2{margin:0 0 18px;font-size:18px;}
+  /* ===== Avisos do sistema: mini modal centralizado (substitui alert/confirm/prompt) ===== */
+  .dlg-fundo{position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(3,7,14,.66);backdrop-filter:blur(3px);animation:dlgFade .14s ease-out;}
+  .dlg-caixa{--dlg-cor:#60A5FA;--dlg-bg:rgba(96,165,250,.16);width:100%;max-width:380px;max-height:86vh;overflow-y:auto;background:var(--superficie);border:1px solid var(--borda);border-top:3px solid var(--dlg-cor);border-radius:var(--raio-l);padding:22px 22px 18px;text-align:center;box-shadow:0 18px 50px rgba(0,0,0,.55);animation:dlgPop .16s ease-out;}
+  .dlg-erro{--dlg-cor:#F26D6D;--dlg-bg:rgba(242,109,109,.16);}
+  .dlg-perigo{--dlg-cor:#F26D6D;--dlg-bg:rgba(242,109,109,.16);}
+  .dlg-atencao{--dlg-cor:#F2B23A;--dlg-bg:rgba(242,178,58,.16);}
+  .dlg-ok{--dlg-cor:#4ADE80;--dlg-bg:rgba(74,222,128,.16);}
+  .dlg-icone{width:42px;height:42px;margin:0 auto 10px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:900;line-height:1;color:var(--dlg-cor);background:var(--dlg-bg);}
+  .dlg-titulo{margin:0 0 8px;font-size:16px;font-weight:800;color:var(--texto);}
+  .dlg-msg{margin:0;font-size:13.5px;line-height:1.5;color:var(--texto-suave);white-space:pre-wrap;word-break:break-word;}
+  .dlg-campo{display:block;width:100%;box-sizing:border-box;margin-top:14px;padding:10px 12px;border-radius:var(--raio-s);border:1px solid var(--borda);background:var(--superficie-sutil);color:var(--texto);font-size:13.5px;font-family:inherit;text-align:left;resize:vertical;outline:none;}
+  .dlg-campo:focus{border-color:var(--dlg-cor);}
+  .dlg-botoes{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:18px;}
+  .dlg-botoes button{min-width:104px;}
+  @keyframes dlgFade{from{opacity:0}to{opacity:1}}
+  @keyframes dlgPop{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}
+  @media(prefers-reduced-motion:reduce){.dlg-fundo,.dlg-caixa{animation:none}}
   .campo-modal{margin-bottom:14px;}
   .campo-modal label{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--texto-fraco);font-weight:700;margin-bottom:6px;}
   .campo-modal input,.campo-modal select,.campo-modal textarea{width:100%;padding:10px 12px;border-radius:var(--raio-s);border:1px solid var(--borda);background:var(--superficie-sutil);color:var(--texto);font-size:13.5px;box-sizing:border-box;}
@@ -1614,6 +1631,169 @@ function cicloAtual(){
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
 }
 
+// ======================================================
+// AVISOS DO SISTEMA — mini modal centralizado
+//
+// Substitui alert(), confirm() e prompt() do navegador:
+//   alert(msg)                     -> aviso em modal (não trava a tela)
+//   await confirmar(msg)           -> true / false
+//   await perguntar(msg, padrao)   -> texto digitado, ou null se cancelou
+//
+// O confirm() e o prompt() nativos ficam bloqueados de propósito:
+// devolvem "cancelar", para nunca executar uma ação sem a pessoa
+// ter visto o aviso.
+// ======================================================
+const DLG_TITULOS = { erro:'Não foi possível concluir', atencao:'Atenção', ok:'Tudo certo', info:'Aviso', pergunta:'Confirmação', perigo:'Confirme a ação' };
+const DLG_ICONES = { erro:'✕', atencao:'!', ok:'✓', info:'i', pergunta:'?', perigo:'!' };
+const dlgFila = [];
+let dlgAberto = false;
+
+function dlgTipoDoAviso(msg){
+  const t = String(msg).toLowerCase();
+  if(/não foi possível|nao foi possivel|erro|falha|negad|permiss|não confere|nao confere/.test(t)) return 'erro';
+  if(/preencha|informe|selecione|obrigat|inválid|invalid|escolha|digite|atenção|atencao|já existe|ja existe|acesso foi desativado/.test(t)) return 'atencao';
+  if(/sucesso|confirmado|liberado|salvo|copiad|enviad|registrad|atualizad/.test(t)) return 'ok';
+  return 'info';
+}
+function dlgEhPerigoso(msg){
+  return /excluir|remover|desativar|bloqueio total|apagar/i.test(String(msg));
+}
+function dlgRotuloPerigo(msg){
+  const m = String(msg).match(/excluir|remover|desativar|bloqueio|apagar/i);
+  const mapa = { excluir:'Excluir', remover:'Remover', desativar:'Desativar', bloqueio:'Bloquear', apagar:'Apagar' };
+  return m ? mapa[m[0].toLowerCase()] : 'Confirmar';
+}
+
+function dlgAbrir(cfg){
+  return new Promise(resolve => {
+    dlgFila.push({ cfg, resolve });
+    dlgProximo();
+  });
+}
+
+function dlgProximo(){
+  if(dlgAberto || !dlgFila.length) return;
+  dlgAberto = true;
+  const { cfg, resolve } = dlgFila.shift();
+  const anterior = document.activeElement;
+  let fechado = false;
+
+  const fundo = document.createElement('div');
+  fundo.className = 'dlg-fundo';
+  fundo.setAttribute('role', 'alertdialog');
+  fundo.setAttribute('aria-modal', 'true');
+
+  const botoesHtml = cfg.botoes.map((b, i) =>
+    '<button type="button" class="' + (b.primario ? 'btn-primario' : 'btn-secundario') + '" data-i="' + i + '">' + escapar(b.rotulo) + '</button>'
+  ).join('');
+  const campoHtml = !cfg.campo ? '' : (cfg.campo.multilinha
+    ? '<textarea class="dlg-campo" rows="4">' + escapar(cfg.campo.valor) + '</textarea>'
+    : '<input class="dlg-campo" type="text" autocomplete="off" value="' + escapar(cfg.campo.valor) + '">');
+
+  fundo.innerHTML =
+    '<div class="dlg-caixa dlg-' + cfg.tipo + '">' +
+      '<div class="dlg-icone">' + DLG_ICONES[cfg.tipo] + '</div>' +
+      '<h3 class="dlg-titulo">' + escapar(cfg.titulo) + '</h3>' +
+      '<p class="dlg-msg">' + escapar(cfg.msg) + '</p>' +
+      campoHtml +
+      '<div class="dlg-botoes">' + botoesHtml + '</div>' +
+    '</div>';
+
+  const campo = fundo.querySelector('.dlg-campo');
+  const botoes = [...fundo.querySelectorAll('.dlg-botoes button')];
+
+  function fechar(valor){
+    if(fechado) return;
+    fechado = true;
+    fundo.remove();
+    try{ if(anterior && anterior.focus) anterior.focus(); }catch(e){}
+    dlgAberto = false;
+    resolve(valor);
+    dlgProximo();
+  }
+  function valorDoBotao(b){ return b.valor === 'campo' ? campo.value : b.valor; }
+
+  botoes.forEach((el, i) => { el.onclick = () => fechar(valorDoBotao(cfg.botoes[i])); });
+  fundo.onclick = e => { if(e.target === fundo) fechar(cfg.valorCancelar); };
+  fundo.addEventListener('keydown', e => {
+    if(e.key === 'Escape'){
+      e.preventDefault(); e.stopPropagation();
+      fechar(cfg.valorCancelar);
+    } else if(e.key === 'Enter' && campo && e.target === campo && campo.tagName === 'INPUT'){
+      e.preventDefault();
+      fechar(valorDoBotao(cfg.botoes.find(b => b.primario)));
+    } else if(e.key === 'Tab'){
+      const foco = [...fundo.querySelectorAll('button, input, textarea')];
+      if(!foco.length) return;
+      const primeiro = foco[0], ultimo = foco[foco.length - 1];
+      if(e.shiftKey && document.activeElement === primeiro){ e.preventDefault(); ultimo.focus(); }
+      else if(!e.shiftKey && document.activeElement === ultimo){ e.preventDefault(); primeiro.focus(); }
+    }
+  });
+
+  document.body.appendChild(fundo);
+
+  if(campo){ campo.focus(); if(campo.select) campo.select(); }
+  else if(cfg.focoCancelar && botoes[0]) botoes[0].focus();
+  else (botoes.find((_, i) => cfg.botoes[i].primario) || botoes[0]).focus();
+}
+
+function confirmar(msg, opcoes){
+  opcoes = opcoes || {};
+  const perigo = opcoes.perigo !== undefined ? opcoes.perigo : dlgEhPerigoso(msg);
+  const tipo = perigo ? 'perigo' : 'pergunta';
+  return dlgAbrir({
+    tipo,
+    titulo: opcoes.titulo || DLG_TITULOS[tipo],
+    msg: String(msg),
+    botoes: [
+      { rotulo: 'Cancelar', valor: false },
+      { rotulo: opcoes.confirmar || (perigo ? dlgRotuloPerigo(msg) : 'Confirmar'), valor: true, primario: true }
+    ],
+    valorCancelar: false,
+    focoCancelar: perigo
+  });
+}
+
+function perguntar(msg, valorPadrao, opcoes){
+  opcoes = opcoes || {};
+  return dlgAbrir({
+    tipo: 'pergunta',
+    titulo: opcoes.titulo || DLG_TITULOS.pergunta,
+    msg: String(msg),
+    campo: { valor: valorPadrao || '', multilinha: !!opcoes.multilinha },
+    botoes: [
+      { rotulo: 'Cancelar', valor: null },
+      { rotulo: opcoes.confirmar || 'Confirmar', valor: 'campo', primario: true }
+    ],
+    valorCancelar: null
+  });
+}
+
+window.alert = function(msg){
+  const tipo = dlgTipoDoAviso(msg == null ? '' : msg);
+  dlgAbrir({
+    tipo,
+    titulo: DLG_TITULOS[tipo],
+    msg: String(msg == null ? '' : msg),
+    botoes: [{ rotulo: 'OK', valor: true, primario: true }],
+    valorCancelar: true
+  });
+};
+window.confirmar = confirmar;
+window.perguntar = perguntar;
+window.confirm = function(){ console.error('confirm() nativo bloqueado: use await confirmar().'); return false; };
+window.prompt = function(){ console.error('prompt() nativo bloqueado: use await perguntar().'); return null; };
+
+// Só pode existir UM modal de formulário aberto por vez. Sem isso, um duplo
+// clique em "+ Novo ..." empilhava dois modais com os mesmos campos (mesmos ids):
+// a pessoa digitava no de cima, mas o sistema lia o de baixo (vazio).
+function abrirFundoModal(fundo){
+  document.querySelectorAll('[data-modal-form]').forEach(m => m.remove());
+  fundo.setAttribute('data-modal-form', '1');
+  document.body.appendChild(fundo);
+}
+
 // ------------------------------------------------------------------
 // COBRANÇA POR CICLO (AAAA-MM): parcelas do desenvolvimento + mensalidade.
 //
@@ -1814,10 +1994,12 @@ async function alternarBloqueioTotal(ativar){
   if(!USUARIO || norm(USUARIO.cargo) !== 'ADMIN') return;
   let motivo = '';
   if(ativar){
-    motivo = prompt('Mensagem que vai aparecer para todo mundo (deixe em branco para usar a padrão):', 'O pagamento da mensalidade do Gabinete Digital está em atraso. O acesso foi suspenso até a confirmação do pagamento.') || '';
-    if(!confirm('Confirma o BLOQUEIO TOTAL do sistema? Ninguém além do administrador vai conseguir entrar até você liberar de novo.')) return;
+    const respostaMotivo = await perguntar('Mensagem que vai aparecer para todo mundo (deixe em branco para usar a padrão):', 'O pagamento da mensalidade do Gabinete Digital está em atraso. O acesso foi suspenso até a confirmação do pagamento.', { multilinha:true, titulo:'Mensagem do bloqueio', confirmar:'Continuar' });
+    if(respostaMotivo === null) return;
+    motivo = respostaMotivo;
+    if(!await confirmar('Confirma o BLOQUEIO TOTAL do sistema? Ninguém além do administrador vai conseguir entrar até você liberar de novo.')) return;
   } else {
-    if(!confirm('Liberar o acesso de todo mundo agora?')) return;
+    if(!await confirmar('Liberar o acesso de todo mundo agora?')) return;
   }
   try{
     await setDoc(doc(db,'config','acesso'), {
@@ -1950,7 +2132,7 @@ window.registrarAvisoPagamento=registrarAvisoPagamento;
 
 async function confirmarPagamentoInformado(id){
   if(!USUARIO || USUARIO.cargo !== 'ADMIN') return;
-  if(!confirm('Confirmar que este PIX foi recebido?')) return;
+  if(!await confirmar('Confirmar que este PIX foi recebido?')) return;
   try{
     await updateDoc(doc(db,'pagamentosInformados',id), {
       status: 'CONFIRMADO',
@@ -2947,7 +3129,7 @@ async function enviarAnexosSelecionados(prefixo, colecao, docId) {
 
 async function excluirAnexoRegistro(colecao, docId, indice, prefixo) {
   if (somenteLeitura()) return;
-  if (!confirm('Remover este anexo?')) return;
+  if (!await confirmar('Remover este anexo?')) return;
   try {
     const refDoc = doc(db, colecao, docId);
     const snap = await getDoc(refDoc);
@@ -3271,7 +3453,7 @@ function abrirModalAtendimento(registro) {
         <button class="btn-primario" id="btnSalvarAtend" onclick="salvarAtendimento('${registro._docId||''}')">Salvar</button>
       </div>
     </div>`;
-  document.body.appendChild(fundo);
+  abrirFundoModal(fundo);
   ligarBuscaPessoa('m', { nome: 'm_nome', telefone: 'm_telefone', endereco: 'm_endereco', bairro: 'm_bairro' });
   definirPessoaIdNoModal('m', registro);
 }
@@ -3325,7 +3507,7 @@ async function salvarAtendimento(docId) {
 window.salvarAtendimento = salvarAtendimento;
 
 async function excluirAtendimento(docId) {
-  if (!confirm('Excluir este atendimento? Não tem como desfazer.')) return;
+  if (!await confirmar('Excluir este atendimento? Não tem como desfazer.')) return;
   try {
     await deleteDoc(doc(db, 'atendimentos', docId));
     window.RENDERIZADORES.atendimentos();
@@ -3431,7 +3613,7 @@ function abrirModalTransporte(registro) {
         <button class="btn-primario" id="btnSalvarTransp" onclick="salvarTransporte('${registro._docId||''}')">Salvar</button>
       </div>
     </div>`;
-  document.body.appendChild(fundo);
+  abrirFundoModal(fundo);
   ligarBuscaPessoa('t', { nome: 't_nome', telefone: 't_contato' });
   definirPessoaIdNoModal('t', registro);
 }
@@ -3477,7 +3659,7 @@ async function salvarTransporte(docId) {
 }
 window.salvarTransporte = salvarTransporte;
 async function excluirTransporte(docId) {
-  if (!confirm('Excluir esta solicitação?')) return;
+  if (!await confirmar('Excluir esta solicitação?')) return;
   try { await deleteDoc(doc(db, 'transportes', docId)); window.RENDERIZADORES.transportes(); }
   catch (e) { alert('Não foi possível excluir: ' + e.message); }
 }
@@ -3550,7 +3732,7 @@ function abrirModalEquip(registro) {
         <button class="btn-primario" id="btnSalvarEquip" onclick="salvarEquip('${registro._docId||''}')">Salvar</button>
       </div>
     </div>`;
-  document.body.appendChild(fundo);
+  abrirFundoModal(fundo);
   ligarBuscaPessoa('e', { nome: 'e_nome', telefone: 'e_contato' });
   definirPessoaIdNoModal('e', registro);
 }
@@ -3593,7 +3775,7 @@ async function salvarEquip(docId) {
 }
 window.salvarEquip = salvarEquip;
 async function excluirEquip(docId) {
-  if (!confirm('Excluir este empréstimo?')) return;
+  if (!await confirmar('Excluir este empréstimo?')) return;
   try { await deleteDoc(doc(db, 'equipamentos', docId)); window.RENDERIZADORES.equipamentos(); }
   catch (e) { alert('Não foi possível excluir: ' + e.message); }
 }
@@ -3678,7 +3860,7 @@ function abrirModalOficio(registro) {
         <button class="btn-primario" id="btnSalvarOficio" onclick="salvarOficio('${registro._docId||''}')">Salvar</button>
       </div>
     </div>`;
-  document.body.appendChild(fundo);
+  abrirFundoModal(fundo);
 }
 window.abrirModalOficio = abrirModalOficio;
 
@@ -3716,7 +3898,7 @@ async function salvarOficio(docId) {
 window.salvarOficio = salvarOficio;
 
 async function excluirOficio(docId) {
-  if (!confirm('Excluir este ofício/requerimento?')) return;
+  if (!await confirmar('Excluir este ofício/requerimento?')) return;
   try { await deleteDoc(doc(db, 'oficios', docId)); window.RENDERIZADORES.oficios(); }
   catch (e) { alert('Não foi possível excluir: ' + e.message); }
 }
@@ -3798,7 +3980,7 @@ function abrirModalHomenageado(registro) {
         <button class="btn-primario" id="btnSalvarHomenageado" onclick="salvarHomenageado('${registro._docId||''}')">Salvar</button>
       </div>
     </div>`;
-  document.body.appendChild(fundo);
+  abrirFundoModal(fundo);
 }
 window.abrirModalHomenageado = abrirModalHomenageado;
 
@@ -3831,7 +4013,7 @@ async function salvarHomenageado(docId) {
 window.salvarHomenageado = salvarHomenageado;
 
 async function excluirHomenageado(docId) {
-  if (!confirm('Excluir este homenageado?')) return;
+  if (!await confirmar('Excluir este homenageado?')) return;
   try { await deleteDoc(doc(db, 'homenageados', docId)); window.RENDERIZADORES.homenageados(); }
   catch (e) { alert('Não foi possível excluir: ' + e.message); }
 }
@@ -4594,7 +4776,7 @@ function abrirModalAgenda(registro={}){
       </div>
     </div>`;
 
-  document.body.appendChild(fundo);
+  abrirFundoModal(fundo);
   setTimeout(()=>document.getElementById('ag_titulo')?.focus(),50);
 }
 window.abrirModalAgenda=abrirModalAgenda;
@@ -4638,7 +4820,7 @@ async function salvarAgenda(docId,googleEventId='',origemGoogle=false){
 }
 
 async function excluirAgenda(id,googleEventId='',origemGoogle=false){
-  if(!confirm('Excluir este compromisso?')) return;
+  if(!await confirmar('Excluir este compromisso?')) return;
   try{
     let excluidoGoogle=false;
     if(googleEventId&&googleTokenValido()){
@@ -4812,7 +4994,7 @@ function abrirModalEvtMurillo(registro){
       </div>
     </div>`;
 
-  document.body.appendChild(fundo);
+  abrirFundoModal(fundo);
 }
 window.abrirModalEvtMurillo = abrirModalEvtMurillo;
 
@@ -4870,7 +5052,7 @@ async function excluirEvtMurillo(id){
     alert('Este evento tem ' + qtdPart + ' participante(s) cadastrado(s) e não pode ser excluído. Se ele não vai mais acontecer, mude o status para CANCELADO.');
     return;
   }
-  if(!confirm('Excluir este evento? Não tem como desfazer.')) return;
+  if(!await confirmar('Excluir este evento? Não tem como desfazer.')) return;
   try{
     await deleteDoc(doc(db,'eventos',id));
     await window.RENDERIZADORES.eventos();
@@ -5041,7 +5223,7 @@ async function adicionarParticipanteEvento(){
   }
   const chave = norm(responsavel) + '|' + norm(crianca);
   const duplicado = participantesEvtLista.some(p => p.ativo !== false && (norm(p.responsavel) + '|' + norm(p.crianca)) === chave);
-  if(duplicado && !confirm('Já existe um cadastro com este responsável e esta criança neste evento. Cadastrar mesmo assim?')) return;
+  if(duplicado && !await confirmar('Já existe um cadastro com este responsável e esta criança neste evento. Cadastrar mesmo assim?')) return;
 
   btn.disabled = true; btn.innerText = 'Salvando...';
   const agora = new Date();
@@ -5100,7 +5282,7 @@ function abrirModalParticipanteEvento(id){
         <button class="btn-primario" id="btnSalvarPartModal" onclick="salvarParticipanteEvento('${id}')">Salvar</button>
       </div>
     </div>`;
-  document.body.appendChild(fundo);
+  abrirFundoModal(fundo);
 }
 window.abrirModalParticipanteEvento = abrirModalParticipanteEvento;
 
@@ -5152,7 +5334,7 @@ async function definirAtivoParticipante(id, ativo){
 async function removerParticipanteEvento(id){
   const p = participantesEvtLista.find(x => x._docId === id);
   if(!p) return;
-  if(!confirm('Remover "' + (p.responsavel||'este participante') + '" da lista do evento?\n\nO cadastro não é apagado: marque "Mostrar removidos" para ver e restaurar.')) return;
+  if(!await confirmar('Remover "' + (p.responsavel||'este participante') + '" da lista do evento?\n\nO cadastro não é apagado: marque "Mostrar removidos" para ver e restaurar.')) return;
   await definirAtivoParticipante(id, false);
 }
 window.removerParticipanteEvento = removerParticipanteEvento;
@@ -5355,7 +5537,7 @@ function abrirModalPessoaMurillo(registro={}){
     ${registro._docId?`<div class="cadastro-geral-secao"><div class="cadastro-geral-secao-topo"><h3>Histórico Geral</h3><span id="histTotalPessoa" style="font-size:10px;color:var(--texto-fraco)">Carregando...</span></div><div class="cadastro-geral-resumo" id="histResumoPessoa"></div><div id="historicoPessoaConteudo"><div class="historico-vazio">Carregando histórico...</div></div></div>`:''}
     <div class="modal-acoes">${(registro._docId&&!somente)?`<button class="btn-secundario" style="border-color:#5C2229;color:#FF8A8F;" onclick="excluirPessoaMurillo('${registro._docId}')">🗑️ Excluir</button>`:'<span></span>'}<div style="display:flex;gap:8px"><button class="btn-secundario" onclick="this.closest('.modal-fundo').remove()">Fechar</button>${!somente?`<button class="btn-primario" id="btnSalvarPessoa" onclick="salvarPessoaMurillo('${registro._docId||''}')">Salvar</button>`:''}</div></div>
   </div>`;
-  document.body.appendChild(fundo);
+  abrirFundoModal(fundo);
   if(registro._docId) atualizarHistoricoPessoaModal(registro);
 }
 window.abrirModalPessoaMurillo=abrirModalPessoaMurillo;
@@ -5413,7 +5595,7 @@ async function excluirPessoaMurillo(id){
   }
 
   if(temHistorico){
-    if(!confirm(`Desativar o cadastro de ${nome}?\n\nEle some das listas do Cadastro Geral, mas o histórico de atendimentos, transportes e equipamentos já registrado continua intacto. Isso NÃO é uma exclusão definitiva — dá pra reativar depois marcando "Mostrar desativados" na tela de Cadastro Geral.`)) return;
+    if(!await confirmar(`Desativar o cadastro de ${nome}?\n\nEle some das listas do Cadastro Geral, mas o histórico de atendimentos, transportes e equipamentos já registrado continua intacto. Isso NÃO é uma exclusão definitiva — dá pra reativar depois marcando "Mostrar desativados" na tela de Cadastro Geral.`)) return;
     try{
       await updateDoc(doc(db,'pessoas',id),{ativo:false,desativadoPor:USUARIO.nome,desativadoEm:new Date().toLocaleString('pt-BR')});
       document.querySelector('.modal-cadastro-geral-fundo')?.remove();
@@ -5424,7 +5606,7 @@ async function excluirPessoaMurillo(id){
     return;
   }
 
-  const digitado=prompt(`Este cadastro não tem nenhum atendimento, transporte, equipamento, evento ou documento vinculado — pode ser excluído definitivamente.\n\nPra confirmar, digite o nome exatamente como está cadastrado:\n\n${nome}`);
+  const digitado=await perguntar(`Este cadastro não tem nenhum atendimento, transporte, equipamento, evento ou documento vinculado — pode ser excluído definitivamente.\n\nPra confirmar, digite o nome exatamente como está cadastrado:\n\n${nome}`, '', { titulo:'Excluir definitivamente', confirmar:'Excluir' });
   if(digitado===null) return;
   if(digitado.trim().toUpperCase()!==String(nome).trim().toUpperCase()){
     alert('O nome digitado não confere com o cadastro. Nada foi excluído.');
@@ -5651,7 +5833,7 @@ window.adicionarTipoAtendimentoAdmin = adicionarTipoAtendimentoAdmin;
 
 async function excluirTipoAtendimentoAdmin(id){
   if(!USUARIO || norm(USUARIO.cargo) !== 'ADMIN') return;
-  if(!confirm('Excluir este tipo? Os atendimentos já cadastrados não serão apagados.')) return;
+  if(!await confirmar('Excluir este tipo? Os atendimentos já cadastrados não serão apagados.')) return;
 
   try{
     await deleteDoc(doc(db,'tiposAtendimento',id));
@@ -5703,7 +5885,7 @@ window.salvarEstoqueTipoEquipamento=salvarEstoqueTipoEquipamento;
 
 async function excluirTipoEquipamentoAdmin(id){
   if(!USUARIO || norm(USUARIO.cargo) !== 'ADMIN') return;
-  if(!confirm('Excluir este tipo? Os empréstimos já cadastrados não serão apagados.')) return;
+  if(!await confirmar('Excluir este tipo? Os empréstimos já cadastrados não serão apagados.')) return;
 
   try{
     await deleteDoc(doc(db,'tiposEquipamento',id));
@@ -5862,7 +6044,7 @@ function abrirModalUsuarioAdmin(registro = {}){
     </div>
   `;
 
-  document.body.appendChild(fundo);
+  abrirFundoModal(fundo);
 }
 window.abrirModalUsuarioAdmin = abrirModalUsuarioAdmin;
 
@@ -5920,7 +6102,7 @@ window.salvarUsuarioAdmin = salvarUsuarioAdmin;
 async function excluirUsuarioAdmin(id){
   if(!USUARIO || norm(USUARIO.cargo) !== 'ADMIN') return;
   if(id === UID){ alert('Você não pode excluir o seu próprio usuário.'); return; }
-  if(!confirm('Excluir este perfil? A pessoa perde acesso ao sistema na hora. (O login dela continua existindo no Firebase Authentication — se quiser remover de vez, apague também por lá.)')) return;
+  if(!await confirmar('Excluir este perfil? A pessoa perde acesso ao sistema na hora. (O login dela continua existindo no Firebase Authentication — se quiser remover de vez, apague também por lá.)')) return;
   try{
     await deleteDoc(doc(db,'usuarios',id));
     await window.RENDERIZADORES.usuarios();
